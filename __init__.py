@@ -1,7 +1,7 @@
 bl_info = {
     "name": "TY Edit Instance Collection",
     "author": "Tian Yong",
-    "version": (1, 6, 0),
+    "version": (1, 7, 0),
     "blender": (4, 0, 0),
     "location": "View3D > N-Panel > Item / Right Click",
     "description": "Edit collection instances in a temporary scene with safe return and cleanup.",
@@ -11,6 +11,11 @@ bl_info = {
 import os
 
 import bpy
+
+if __package__:
+    from .translations import TRANSLATIONS
+else:
+    from translations import TRANSLATIONS
 
 
 # ------------------------------------------------------------------------
@@ -34,6 +39,11 @@ SCENE_PROP_PREVIOUS_SCENE_WORLD_RENDER = (
 # ------------------------------------------------------------------------
 #    Helper Functions
 # ------------------------------------------------------------------------
+
+def iface_(message):
+    """按 Blender 当前界面语言翻译用户可见文本。"""
+    return bpy.app.translations.pgettext_iface(message)
+
 
 def get_instance_collection(context):
     """返回当前活动对象引用的集合；不是集合实例时返回 None。"""
@@ -67,7 +77,9 @@ def setup_hdri_world(target_scene):
     """创建使用插件内置 HDRI 的临时 World。"""
     filepath = get_hdri_path()
     if not os.path.isfile(filepath):
-        raise RuntimeError(f"HDRI file not found: {filepath}")
+        raise RuntimeError(
+            iface_("HDRI file not found: {filepath}").format(filepath=filepath)
+        )
 
     image = find_loaded_image(filepath)
     if image is None:
@@ -107,7 +119,9 @@ def setup_hdri_world(target_scene):
             or not output.inputs[0].is_linked
             or output.inputs[0].links[0].from_node != background
         ):
-            raise RuntimeError("Failed to connect the HDRI world node tree")
+            raise RuntimeError(
+                iface_("Failed to connect the HDRI world node tree")
+            )
 
         target_scene.world = world
     except (AttributeError, KeyError, RuntimeError, TypeError, ValueError):
@@ -354,17 +368,24 @@ class TY_OT_EditInstance(bpy.types.Operator):
     """Edit this collection instance in a temporary scene"""
     bl_idname = "ty.edit_instance"
     bl_label = "Edit Collection Instance"
+    bl_description = "Edit this collection instance in a temporary scene"
+    bl_translation_context = "*"
     bl_options = {'REGISTER', 'UNDO'}
 
     @classmethod
     def poll(cls, context):
         target_collection = get_instance_collection(context)
         if not target_collection:
-            cls.poll_message_set("Active object is not a collection instance")
+            cls.poll_message_set(
+                iface_("Active object is not a collection instance")
+            )
             return False
         if not target_collection.is_editable:
             cls.poll_message_set(
-                "Linked collection is not editable; create a Library Override first"
+                iface_(
+                    "Linked collection is not editable; "
+                    "create a Library Override first"
+                )
             )
             return False
         return context.window is not None
@@ -375,13 +396,19 @@ class TY_OT_EditInstance(bpy.types.Operator):
         target_collection = get_instance_collection(context)
 
         if not target_collection or not context.window:
-            self.report({'ERROR'}, "No editable collection instance is active.")
+            self.report(
+                {'ERROR'},
+                iface_("No editable collection instance is active."),
+            )
             return {'CANCELLED'}
 
         if not target_collection.is_editable:
             self.report(
                 {'ERROR'},
-                "The collection is linked and not editable. Create a Library Override first.",
+                iface_(
+                    "The collection is linked and not editable. "
+                    "Create a Library Override first."
+                ),
             )
             return {'CANCELLED'}
 
@@ -403,14 +430,20 @@ class TY_OT_EditInstance(bpy.types.Operator):
             restore_viewport_world(context, edit_scene)
             bpy.data.scenes.remove(edit_scene)
             cleanup_temporary_environment(temporary_world)
-            self.report({'ERROR'}, f"Could not create edit scene: {exc}")
+            self.report(
+                {'ERROR'},
+                iface_("Could not create edit scene: {error}").format(error=exc),
+            )
             return {'CANCELLED'}
 
         selected = select_editable_objects(context.window)
         focus_view(context)
 
         if not selected:
-            self.report({'WARNING'}, "Edit scene contains no selectable objects.")
+            self.report(
+                {'WARNING'},
+                iface_("Edit scene contains no selectable objects."),
+            )
         elif warnings:
             print(
                 "[TY Edit Instance] Some preview settings were not synchronized: "
@@ -424,6 +457,10 @@ class TY_OT_ReturnMain(bpy.types.Operator):
     """Return to the parent scene and remove the temporary edit scene"""
     bl_idname = "ty.return_main"
     bl_label = "Return to Parent Scene"
+    bl_description = (
+        "Return to the parent scene and remove the temporary edit scene"
+    )
+    bl_translation_context = "*"
     bl_options = {'REGISTER', 'UNDO'}
 
     @classmethod
@@ -438,7 +475,10 @@ class TY_OT_ReturnMain(bpy.types.Operator):
         return_scene = find_return_scene(edit_scene)
 
         if not return_scene:
-            self.report({'ERROR'}, "No scene is available to return to.")
+            self.report(
+                {'ERROR'},
+                iface_("No scene is available to return to."),
+            )
             return {'CANCELLED'}
 
         source_object = getattr(edit_scene, SCENE_PROP_SOURCE_OBJECT, None)
@@ -465,6 +505,8 @@ class TY_OT_ReturnMain(bpy.types.Operator):
 class TY_PT_EditInstancePanel(bpy.types.Panel):
     """Collection instance editing tools in the Item tab"""
     bl_label = "Instance Tools"
+    bl_description = "Collection instance editing tools in the Item tab"
+    bl_translation_context = "*"
     bl_idname = "TY_PT_edit_instance"
     bl_space_type = 'VIEW_3D'
     bl_region_type = 'UI'
@@ -484,18 +526,20 @@ class TY_PT_EditInstancePanel(bpy.types.Panel):
         if target_collection:
             column = layout.column(align=True)
             column.label(
-                text=f"Target: {target_collection.name}",
+                text=iface_("Target: {name}").format(
+                    name=target_collection.name
+                ),
                 icon='OUTLINER_COLLECTION',
             )
             column.operator(
                 "ty.edit_instance",
-                text="Edit Collection Instance",
+                text=iface_("Edit Collection Instance"),
                 icon='EDITMODE_HLT',
             )
 
             if not target_collection.is_editable:
                 column.label(
-                    text="Library Override required",
+                    text=iface_("Library Override required"),
                     icon='LIBRARY_DATA_OVERRIDE',
                 )
 
@@ -503,7 +547,10 @@ class TY_PT_EditInstancePanel(bpy.types.Panel):
             if target_collection:
                 layout.separator()
             box = layout.box()
-            box.label(text="Editing Mode Active", icon='SCENE_DATA')
+            box.label(
+                text=iface_("Editing Mode Active"),
+                icon='SCENE_DATA',
+            )
 
             edited_collection = getattr(context.scene, SCENE_PROP_TARGET, None)
             if edited_collection:
@@ -511,7 +558,7 @@ class TY_PT_EditInstancePanel(bpy.types.Panel):
 
             box.operator(
                 "ty.return_main",
-                text="Return to Parent Scene",
+                text=iface_("Return to Parent Scene"),
                 icon='LOOP_BACK',
             )
 
@@ -524,7 +571,7 @@ def draw_context_menu(self, context):
     layout.separator()
     layout.operator(
         "ty.edit_instance",
-        text="Edit Collection Instance",
+        text=iface_("Edit Collection Instance"),
         icon='EDITMODE_HLT',
     )
 
@@ -622,6 +669,7 @@ def unregister_scene_properties():
 
 
 def register():
+    bpy.app.translations.register(__name__, TRANSLATIONS)
     register_scene_properties()
     for cls in classes:
         bpy.utils.register_class(cls)
@@ -633,6 +681,7 @@ def unregister():
     for cls in reversed(classes):
         bpy.utils.unregister_class(cls)
     unregister_scene_properties()
+    bpy.app.translations.unregister(__name__)
 
 
 if __name__ == "__main__":
