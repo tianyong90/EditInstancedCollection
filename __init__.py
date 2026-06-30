@@ -1,12 +1,14 @@
 bl_info = {
     "name": "TY Edit Instance Collection",
     "author": "Tian Yong",
-    "version": (1, 5, 0),
+    "version": (1, 6, 0),
     "blender": (4, 0, 0),
     "location": "View3D > N-Panel > Item / Right Click",
     "description": "Edit collection instances in a temporary scene with safe return and cleanup.",
     "category": "Object",
 }
+
+import os
 
 import bpy
 
@@ -16,10 +18,17 @@ import bpy
 # ------------------------------------------------------------------------
 
 TEMP_WORLD_FLAG = "ty_edit_instance_temporary_world"
+TEMP_IMAGE_FLAG = "ty_edit_instance_temporary_image"
+HDRI_RELATIVE_PATH = ("assets", "hdri", "studio_small_03_1k.exr")
 SCENE_PROP_IS_EDIT = "ty_edit_instance_is_temporary"
 SCENE_PROP_PARENT = "ty_edit_instance_parent_scene"
 SCENE_PROP_TARGET = "ty_edit_instance_target_collection"
 SCENE_PROP_SOURCE_OBJECT = "ty_edit_instance_source_object"
+SCENE_PROP_VIEWPORT_OVERRIDDEN = "ty_edit_instance_viewport_overridden"
+SCENE_PROP_PREVIOUS_SCENE_WORLD = "ty_edit_instance_previous_scene_world"
+SCENE_PROP_PREVIOUS_SCENE_WORLD_RENDER = (
+    "ty_edit_instance_previous_scene_world_render"
+)
 
 
 # ------------------------------------------------------------------------
@@ -39,33 +48,156 @@ def get_instance_collection(context):
     return None
 
 
-def setup_world(source_scene, target_scene):
-    """复用源场景 World；源场景没有 World 时创建可回收的灰色环境。"""
-    if source_scene.world:
-        target_scene.world = source_scene.world
-        return
+def get_hdri_path():
+    """返回插件内置 HDRI 的绝对路径。"""
+    return os.path.join(os.path.dirname(__file__), *HDRI_RELATIVE_PATH)
 
-    world = bpy.data.worlds.new(name="TY_Edit_World")
+
+def find_loaded_image(filepath):
+    """查找已经从同一路径加载的图像，避免嵌套编辑时重复占用内存。"""
+    normalized_path = os.path.normcase(os.path.abspath(filepath))
+    for image in bpy.data.images:
+        image_path = bpy.path.abspath(image.filepath, library=image.library)
+        if os.path.normcase(os.path.abspath(image_path)) == normalized_path:
+            return image
+    return None
+
+
+def setup_hdri_world(target_scene):
+    """创建使用插件内置 HDRI 的临时 World。"""
+    filepath = get_hdri_path()
+    if not os.path.isfile(filepath):
+        raise RuntimeError(f"HDRI file not found: {filepath}")
+
+    image = find_loaded_image(filepath)
+    if image is None:
+        image = bpy.data.images.load(filepath, check_existing=True)
+        image[TEMP_IMAGE_FLAG] = True
+
+    world = bpy.data.worlds.new(name="TY_Edit_HDRI_World")
     world[TEMP_WORLD_FLAG] = True
     world.use_nodes = True
 
-    background = world.node_tree.nodes.get('Background')
-    if background:
-        background.inputs[0].default_value = (0.8, 0.8, 0.8, 1.0)
+    try:
+        nodes = world.node_tree.nodes
+        links = world.node_tree.links
+        # 默认节点名称会随界面语言本地化，不能用 "Background" 等名称查找。
+        # 直接重建固定的三节点结构，确保所有语言环境下连接结果一致。
+        nodes.clear()
+        environment = nodes.new('ShaderNodeTexEnvironment')
+        environment.name = "TY Edit Instance HDRI"
+        environment.label = "Studio Small 03 (1K)"
+        environment.image = image
+        environment.location = (-600.0, 0.0)
+
+        background = nodes.new('ShaderNodeBackground')
+        background.location = (-260.0, 0.0)
         background.inputs[1].default_value = 1.0
 
-    target_scene.world = world
+        output = nodes.new('ShaderNodeOutputWorld')
+        output.location = (40.0, 0.0)
 
+        # 使用 socket 索引避开本地化名称；Blender 5 的 new() 顺序为输入、输出。
+        links.new(background.inputs[0], environment.outputs[0])
+        links.new(output.inputs[0], background.outputs[0])
 
-def cleanup_temporary_world(world):
-    """删除已无用户的插件临时 World，避免反复进入后留下孤立数据。"""
-    if (
-        world
-        and world.get(TEMP_WORLD_FLAG, False)
-        and world.users == 0
-        and world.name in bpy.data.worlds
-    ):
+        if (
+            not background.inputs[0].is_linked
+            or background.inputs[0].links[0].from_node != environment
+            or not output.inputs[0].is_linked
+            or output.inputs[0].links[0].from_node != background
+        ):
+            raise RuntimeError("Failed to connect the HDRI world node tree")
+
+        target_scene.world = world
+    except (AttributeError, KeyError, RuntimeError, TypeError, ValueError):
         bpy.data.worlds.remove(world)
+        if (
+            image.get(TEMP_IMAGE_FLAG, False)
+            and image.users == 0
+            and image.name in bpy.data.images
+        ):
+            bpy.data.images.remove(image)
+        raise
+
+
+def cleanup_temporary_environment(world):
+    """清理临时 World 和无用户 Image，但保留插件目录中的 HDRI 文件。"""
+    if not world or not world.get(TEMP_WORLD_FLAG, False):
+        return
+
+    image = next(
+        (
+            node.image
+            for node in world.node_tree.nodes
+            if node.bl_idname == 'ShaderNodeTexEnvironment' and node.image
+        ),
+        None,
+    )
+
+    if world.users == 0 and world.name in bpy.data.worlds:
+        bpy.data.worlds.remove(world)
+
+    if (
+        image
+        and image.get(TEMP_IMAGE_FLAG, False)
+        and image.users == 0
+        and image.name in bpy.data.images
+    ):
+        bpy.data.images.remove(image)
+
+
+def get_view3d_shading(context):
+    """取得调用区域的视口着色设置，必要时回退到当前窗口首个 3D 视图。"""
+    space = context.space_data
+    if isinstance(space, bpy.types.SpaceView3D):
+        return space.shading
+
+    window = context.window
+    screen = window.screen if window else None
+    if screen:
+        for area in screen.areas:
+            if area.type == 'VIEW_3D':
+                return area.spaces.active.shading
+    return None
+
+
+def enable_hdri_preview(context, edit_scene):
+    """临时启用 Scene World，使材质预览和渲染预览都使用内置 HDRI。"""
+    shading = get_view3d_shading(context)
+    if not shading:
+        return
+
+    setattr(edit_scene, SCENE_PROP_PREVIOUS_SCENE_WORLD, shading.use_scene_world)
+    setattr(
+        edit_scene,
+        SCENE_PROP_PREVIOUS_SCENE_WORLD_RENDER,
+        shading.use_scene_world_render,
+    )
+    setattr(edit_scene, SCENE_PROP_VIEWPORT_OVERRIDDEN, True)
+    shading.use_scene_world = True
+    shading.use_scene_world_render = True
+
+
+def restore_viewport_world(context, edit_scene):
+    """返回时恢复进入编辑场景前的 Scene World 开关。"""
+    if not getattr(edit_scene, SCENE_PROP_VIEWPORT_OVERRIDDEN, False):
+        return
+
+    shading = get_view3d_shading(context)
+    if not shading:
+        return
+
+    shading.use_scene_world = getattr(
+        edit_scene,
+        SCENE_PROP_PREVIOUS_SCENE_WORLD,
+        False,
+    )
+    shading.use_scene_world_render = getattr(
+        edit_scene,
+        SCENE_PROP_PREVIOUS_SCENE_WORLD_RENDER,
+        False,
+    )
 
 
 def sync_render_settings(source_scene, target_scene):
@@ -262,13 +394,15 @@ class TY_OT_EditInstance(bpy.types.Operator):
             setattr(edit_scene, SCENE_PROP_TARGET, target_collection)
             setattr(edit_scene, SCENE_PROP_SOURCE_OBJECT, source_object)
 
-            setup_world(source_scene, edit_scene)
+            setup_hdri_world(edit_scene)
             warnings = sync_render_settings(source_scene, edit_scene)
             context.window.scene = edit_scene
-        except (AttributeError, RuntimeError, TypeError, ValueError) as exc:
+            enable_hdri_preview(context, edit_scene)
+        except (AttributeError, KeyError, RuntimeError, TypeError, ValueError) as exc:
             temporary_world = edit_scene.world
+            restore_viewport_world(context, edit_scene)
             bpy.data.scenes.remove(edit_scene)
-            cleanup_temporary_world(temporary_world)
+            cleanup_temporary_environment(temporary_world)
             self.report({'ERROR'}, f"Could not create edit scene: {exc}")
             return {'CANCELLED'}
 
@@ -310,6 +444,8 @@ class TY_OT_ReturnMain(bpy.types.Operator):
         source_object = getattr(edit_scene, SCENE_PROP_SOURCE_OBJECT, None)
         temporary_world = edit_scene.world
 
+        restore_viewport_world(context, edit_scene)
+
         # Scene 可能显示在多个 Blender 窗口中；删除前必须先把所有窗口切走。
         for window in context.window_manager.windows:
             if window.scene == edit_scene:
@@ -317,7 +453,7 @@ class TY_OT_ReturnMain(bpy.types.Operator):
 
         restore_source_selection(context.window, source_object)
         bpy.data.scenes.remove(edit_scene)
-        cleanup_temporary_world(temporary_world)
+        cleanup_temporary_environment(temporary_world)
 
         return {'FINISHED'}
 
@@ -442,10 +578,40 @@ def register_scene_properties():
             options={'HIDDEN'},
         ),
     )
+    setattr(
+        bpy.types.Scene,
+        SCENE_PROP_VIEWPORT_OVERRIDDEN,
+        bpy.props.BoolProperty(
+            name="TY Viewport World Overridden",
+            default=False,
+            options={'HIDDEN'},
+        ),
+    )
+    setattr(
+        bpy.types.Scene,
+        SCENE_PROP_PREVIOUS_SCENE_WORLD,
+        bpy.props.BoolProperty(
+            name="TY Previous Scene World",
+            default=False,
+            options={'HIDDEN'},
+        ),
+    )
+    setattr(
+        bpy.types.Scene,
+        SCENE_PROP_PREVIOUS_SCENE_WORLD_RENDER,
+        bpy.props.BoolProperty(
+            name="TY Previous Render Scene World",
+            default=False,
+            options={'HIDDEN'},
+        ),
+    )
 
 
 def unregister_scene_properties():
     for attr in (
+        SCENE_PROP_PREVIOUS_SCENE_WORLD_RENDER,
+        SCENE_PROP_PREVIOUS_SCENE_WORLD,
+        SCENE_PROP_VIEWPORT_OVERRIDDEN,
         SCENE_PROP_SOURCE_OBJECT,
         SCENE_PROP_TARGET,
         SCENE_PROP_PARENT,
