@@ -7,12 +7,14 @@
 
 ZH_HANS = {
     ("*", "Edit Collection Instance"): "编辑集合实例",
-    ("*", "Edit this collection instance in a temporary scene"): "在临时场景中编辑此集合实例",
+    ("*", "Edit this collection instance. Shortcut: Ctrl Alt I"): "编辑此集合实例。快捷键：Ctrl Alt I",
     ("*", "Return to Parent Scene"): "返回上级场景",
+    ("*", "Return to the parent scene. Shortcut: Ctrl Alt I"): "返回上级场景。快捷键：Ctrl Alt I",
+    ("*", "Edit / Return Collection Instance"): "编辑 / 返回集合实例",
     (
         "*",
-        "Return to the parent scene and remove the temporary edit scene",
-    ): "返回上级场景并移除临时编辑场景",
+        "Edit or return from collection instance editing. Shortcut: Ctrl Alt I",
+    ): "编辑或返回集合实例编辑。快捷键：Ctrl Alt I",
     ("*", "Instance Tools"): "实例工具",
     ("*", "Collection instance editing tools in the Item tab"): "位于项目侧栏的集合实例编辑工具",
     ("*", "Target: {name}"): "目标：{name}",
@@ -38,12 +40,14 @@ ZH_HANS = {
 
 ZH_HANT = {
     ("*", "Edit Collection Instance"): "編輯集合實例",
-    ("*", "Edit this collection instance in a temporary scene"): "在臨時場景中編輯此集合實例",
+    ("*", "Edit this collection instance. Shortcut: Ctrl Alt I"): "編輯此集合實例。快捷鍵：Ctrl Alt I",
     ("*", "Return to Parent Scene"): "返回上層場景",
+    ("*", "Return to the parent scene. Shortcut: Ctrl Alt I"): "返回上層場景。快捷鍵：Ctrl Alt I",
+    ("*", "Edit / Return Collection Instance"): "編輯 / 返回集合實例",
     (
         "*",
-        "Return to the parent scene and remove the temporary edit scene",
-    ): "返回上層場景並移除臨時編輯場景",
+        "Edit or return from collection instance editing. Shortcut: Ctrl Alt I",
+    ): "編輯或返回集合實例編輯。快捷鍵：Ctrl Alt I",
     ("*", "Instance Tools"): "實例工具",
     ("*", "Collection instance editing tools in the Item tab"): "位於項目側欄的集合實例編輯工具",
     ("*", "Target: {name}"): "目標：{name}",

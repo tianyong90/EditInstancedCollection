@@ -34,6 +34,7 @@ SCENE_PROP_PREVIOUS_SCENE_WORLD = "ty_edit_instance_previous_scene_world"
 SCENE_PROP_PREVIOUS_SCENE_WORLD_RENDER = (
     "ty_edit_instance_previous_scene_world_render"
 )
+addon_keymaps = []
 
 
 # ------------------------------------------------------------------------
@@ -368,7 +369,7 @@ class TY_OT_EditInstance(bpy.types.Operator):
     """Edit this collection instance in a temporary scene"""
     bl_idname = "ty.edit_instance"
     bl_label = "Edit Collection Instance"
-    bl_description = "Edit this collection instance in a temporary scene"
+    bl_description = "Edit this collection instance. Shortcut: Ctrl Alt I"
     bl_translation_context = "*"
     bl_options = {'REGISTER', 'UNDO'}
 
@@ -458,7 +459,7 @@ class TY_OT_ReturnMain(bpy.types.Operator):
     bl_idname = "ty.return_main"
     bl_label = "Return to Parent Scene"
     bl_description = (
-        "Return to the parent scene and remove the temporary edit scene"
+        "Return to the parent scene. Shortcut: Ctrl Alt I"
     )
     bl_translation_context = "*"
     bl_options = {'REGISTER', 'UNDO'}
@@ -496,6 +497,28 @@ class TY_OT_ReturnMain(bpy.types.Operator):
         cleanup_temporary_environment(temporary_world)
 
         return {'FINISHED'}
+
+
+class TY_OT_ToggleInstanceEdit(bpy.types.Operator):
+    """Edit the active collection instance, or return from its edit scene"""
+    bl_idname = "ty.toggle_instance_edit"
+    bl_label = "Edit / Return Collection Instance"
+    bl_description = (
+        "Edit or return from collection instance editing. Shortcut: Ctrl Alt I"
+    )
+    bl_translation_context = "*"
+    bl_options = {'REGISTER', 'UNDO'}
+
+    @classmethod
+    def poll(cls, context):
+        if context.window and getattr(context.scene, SCENE_PROP_IS_EDIT, False):
+            return True
+        return TY_OT_EditInstance.poll(context)
+
+    def execute(self, context):
+        if getattr(context.scene, SCENE_PROP_IS_EDIT, False):
+            return bpy.ops.ty.return_main()
+        return bpy.ops.ty.edit_instance()
 
 
 # ------------------------------------------------------------------------
@@ -583,6 +606,7 @@ def draw_context_menu(self, context):
 classes = (
     TY_OT_EditInstance,
     TY_OT_ReturnMain,
+    TY_OT_ToggleInstanceEdit,
     TY_PT_EditInstancePanel,
 )
 
@@ -668,15 +692,39 @@ def unregister_scene_properties():
             delattr(bpy.types.Scene, attr)
 
 
+def register_keymaps():
+    key_config = bpy.context.window_manager.keyconfigs.addon
+    if not key_config:
+        return
+
+    keymap = key_config.keymaps.new(name='3D View', space_type='VIEW_3D')
+    keymap_item = keymap.keymap_items.new(
+        "ty.toggle_instance_edit",
+        type='I',
+        value='PRESS',
+        ctrl=True,
+        alt=True,
+    )
+    addon_keymaps.append((keymap, keymap_item))
+
+
+def unregister_keymaps():
+    for keymap, keymap_item in addon_keymaps:
+        keymap.keymap_items.remove(keymap_item)
+    addon_keymaps.clear()
+
+
 def register():
     bpy.app.translations.register(__name__, TRANSLATIONS)
     register_scene_properties()
     for cls in classes:
         bpy.utils.register_class(cls)
     bpy.types.VIEW3D_MT_object_context_menu.append(draw_context_menu)
+    register_keymaps()
 
 
 def unregister():
+    unregister_keymaps()
     bpy.types.VIEW3D_MT_object_context_menu.remove(draw_context_menu)
     for cls in reversed(classes):
         bpy.utils.unregister_class(cls)
